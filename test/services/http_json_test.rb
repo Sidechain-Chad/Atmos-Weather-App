@@ -17,6 +17,15 @@ class HttpJsonTest < ActiveSupport::TestCase
     end
   end
 
+  test "an HTTP error response keeps its status code" do
+    response = Net::HTTPTooManyRequests.new("1.1", "429", "Too Many Requests")
+    Net::HTTP.stub :start, ->(*, **) { response } do
+      error = assert_raises(WeatherApiError) { HttpJson.get("https://api.example.test/v1") }
+      assert_equal 429, error.status
+      assert_predicate error, :rate_limited?
+    end
+  end
+
   test "wraps invalid JSON as WeatherApiError" do
     response = Net::HTTPOK.new("1.1", "200", "OK")
     response.instance_variable_set(:@read, true)

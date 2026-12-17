@@ -133,6 +133,34 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
     assert_operator fetched.size, :<=, WeatherController::MAX_SAVED_LOCATIONS
   end
 
+  # ---------- error messages ----------
+
+  test "a rate-limited fetch shows a plain message and the fallback city, not the raw error" do
+    cookies[:atmos_lat] = "51.5"
+    cookies[:atmos_lon] = "-0.1"
+    cookies[:atmos_name] = "London"
+    WeatherService.stub :fetch_by_coords, ->(*, **) { raise WeatherApiError.new("api.open-meteo.com responded with 429", status: 429) } do
+      WeatherService.stub :fetch_by_city, fake_weather do
+        get root_url
+      end
+    end
+
+    assert_response :success
+    assert_select ".atmos-alert", text: "The weather service is busy right now. Showing Cape Town instead."
+    assert_no_match(/responded with|429/, response.body)
+  end
+
+  test "an unreachable service with no fallback asks to try again" do
+    WeatherService.stub :fetch_by_city, ->(*, **) { raise WeatherApiError, "Failed to open TCP connection" } do
+      get root_url
+      assert_select ".atmos-alert", text: "We couldn't reach the weather service. Please try again in a minute."
+
+      get weather_metric_url("uv")
+      assert_select ".atmos-alert", text: "We couldn't reach the weather service. Please try again in a minute."
+    end
+    assert_no_match(/TCP/, response.body)
+  end
+
   # ---------- lazy sections ----------
 
   test "index renders without waiting on climate averages or saved-location weather" do

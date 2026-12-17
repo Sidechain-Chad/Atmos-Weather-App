@@ -19,7 +19,9 @@ module HttpJson
     uri.query = URI.encode_www_form(params)
     response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
                                 open_timeout: 5, read_timeout: 5) { |http| http.get(uri) }
-    raise WeatherApiError, "#{uri.host} responded with #{response.code}" unless response.is_a?(Net::HTTPSuccess)
+    unless response.is_a?(Net::HTTPSuccess)
+      raise WeatherApiError.new("#{uri.host} responded with #{response.code}", status: response.code.to_i)
+    end
 
     JSON.parse(response.body)
   rescue *NETWORK_ERRORS, JSON::ParserError => e

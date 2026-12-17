@@ -1173,7 +1173,11 @@ turbo-frame.lazy-section { display: block; }
   position: absolute; left: 14px; top: 50%; margin-top: -8px;
 }
 @keyframes atmos-spin { to { transform:rotate(360deg); } }
-.app .hero, .app .hourly, .app .daily, .app .cards, .app .my-locations { opacity:0; transition:opacity .6s ease; }
+/* Sections fade in with a pure-CSS animation, which runs whenever they're
+   inserted (first paint and every dashboard frame reload) and always ends
+   visible, so the page never stays blank if the JS fails to load. */
+.app .hero, .app .hourly, .app .daily, .app .cards, .app .my-locations { animation: section-in .6s ease both; }
+@keyframes section-in { from { opacity: 0; } }
 
 .save-toggle-form { display: inline-block; margin-top: 20px; }
 .save-toggle {

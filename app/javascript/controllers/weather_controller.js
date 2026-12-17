@@ -309,9 +309,6 @@ export default class extends Controller {
     this.applyPalette(phase, kind)
     this.setWeatherFx(kind)
     this.updateSound(phase, kind, windy)
-    if (this.hasDashboardTarget) {
-      this.dashboardTarget.querySelectorAll(".hero,.hourly,.daily,.cards,.my-locations").forEach(el => el.style.opacity = 1)
-    }
   }
 
   // ============ units ============

@@ -18,8 +18,8 @@ class WeatherController < ApplicationController
     @location_saved = location_saved?(@weather)
     @location_pills = location_pills
   rescue WeatherApiError => e
-    @error = e.message
     @weather = fallback_weather
+    @error = error_message(e, fallback: @weather)
     @location_pills = []
   end
 
@@ -33,8 +33,8 @@ class WeatherController < ApplicationController
       @annual_climate = load_annual_climate
     end
   rescue WeatherApiError => e
-    @error = e.message
     @weather = fallback_weather
+    @error = error_message(e, fallback: @weather)
   end
 
   # GET /weather/sections/averages?lat=&lon=&date=&high=&units=
@@ -109,6 +109,14 @@ class WeatherController < ApplicationController
     WeatherService.fetch_by_city(DEFAULT_CITY, units: @units)
   rescue WeatherApiError
     nil
+  end
+
+  # What users see when their weather can't be loaded. The technical detail
+  # (host, status, exception) goes to the log instead.
+  def error_message(error, fallback:)
+    Rails.logger.warn("[weather] #{error.class}: #{error.message} (status: #{error.status.inspect})")
+    reason = error.rate_limited? ? "The weather service is busy right now." : "We couldn't reach the weather service."
+    fallback ? "#{reason} Showing #{fallback.name} instead." : "#{reason} Please try again in a minute."
   end
 
   def remember(weather)
