@@ -1,0 +1,5 @@
+<%# `current` only needs name/country, to mark the on-screen city's pill. %>
+<%= turbo_frame_tag "my_locations" do %>
+  <%= render "location_pills", pills: @location_pills,
+             current: WeatherController::LocationPill.new(name: params[:name].to_s, country: params[:country].to_s) %>
+<% end %>

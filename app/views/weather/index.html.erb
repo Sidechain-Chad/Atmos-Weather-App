@@ -34,8 +34,8 @@
       <%= render "hero", weather: @weather, location_saved: @location_saved %>
       <%= render "hourly", weather: @weather %>
       <%= render "daily", weather: @weather %>
-      <%= render "cards", weather: @weather, units: @units, climate_average: @climate_average %>
-      <%= render "my_locations", locations: @saved_locations, current: @weather %>
+      <%= render "cards", weather: @weather, units: @units %>
+      <%= render "my_locations", pills: @location_pills, current: @weather, units: @units %>
     <% end %>
   <% end %>
 

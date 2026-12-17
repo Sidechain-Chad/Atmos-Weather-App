@@ -2,7 +2,7 @@
   pv = wx_round(weather.current["pressure_msl"])
   pressure_values = hourly_window(weather, "pressure_msl").compact
   trend = pressure_values.size >= 2 ? (pressure_values.last - pressure_values.first) : 0
-  category = pv < 1000 ? "Low" : pv > 1020 ? "High" : "Normal"
+  category = pressure_category(weather.current["pressure_msl"])
 %>
 <div class="detail-hero">
   <div class="detail-hero-val"><%= pv %><span class="unit-lg">hPa</span></div>
@@ -11,7 +11,7 @@
 
 <div class="detail-section">
   <div class="detail-section-hd">BAROMETER</div>
-  <div style="display:flex;justify-content:center;padding:10px 0">
+  <div class="detail-figure">
     <%= pressure_gauge_detail_svg(weather.current["pressure_msl"]) %>
   </div>
 </div>

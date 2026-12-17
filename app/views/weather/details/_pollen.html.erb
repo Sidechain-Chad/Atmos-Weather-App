@@ -7,21 +7,19 @@
     <div class="detail-hero-sub">Dominant pollen: <%= dominant[0].to_s.sub("_pollen", "").capitalize %> (<%= dominant[1].round(1) %> grains/m³)</div>
   </div>
 
-  <% levels = ["Low", "Moderate", "High", "Very High"] %>
-  <% colors = ["#6ecf6c", "#c2d84a", "#f2b84a", "#f29537"] %>
   <div class="detail-section">
     <div class="detail-section-hd">BREAKDOWN</div>
     <% pollen.each do |type, value| %>
       <% next if value.nil? %>
       <% lvl = pollen_level(value) %>
-      <% idx = levels.index(lvl) || 0 %>
-      <div style="margin-bottom:16px">
-        <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px">
-          <span><%= type.to_s.sub("_pollen", "").capitalize %></span><span style="color:<%= colors[idx] %>"><%= lvl %></span>
+      <% idx = WeatherHelper::POLLEN_LEVELS.index(lvl) || 0 %>
+      <div class="pollen-row">
+        <div class="pollen-row-hd">
+          <span><%= type.to_s.sub("_pollen", "").capitalize %></span><span class="level-text level-<%= idx %>"><%= lvl %></span>
         </div>
-        <div style="display:flex;gap:4px">
-          <% levels.each_index do |i| %>
-            <div style="flex:1;height:6px;border-radius:3px;background:<%= i <= idx ? colors[i] : "rgba(255,255,255,0.12)" %>"></div>
+        <div class="level-meter level-meter--lg">
+          <% WeatherHelper::POLLEN_LEVELS.each_index do |i| %>
+            <div class="level-<%= i %><%= " is-on" if i <= idx %>"></div>
           <% end %>
         </div>
       </div>

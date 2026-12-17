@@ -5,14 +5,14 @@
   days_to_new = (moon.next_new_moon - today).to_i
 %>
 <div class="detail-hero">
-  <div class="detail-hero-val" style="font-size:clamp(48px, calc(48px + 24 * ((100vw - 360px) / 280)), 72px)"><%= moon.phase %></div>
+  <div class="detail-hero-val detail-hero-val--phrase"><%= moon.phase %></div>
   <div class="detail-hero-sub"><%= moon.illumination %>% illuminated. Next full moon in <%= days_to_full %> day<%= "s" unless days_to_full == 1 %>.</div>
 </div>
 
 <div class="detail-section">
   <div class="detail-section-hd">TONIGHT</div>
-  <div style="display:flex;justify-content:center;padding:10px 0">
-    <%= moon_icon_svg(moon.illumination, moon.waxing, 160) %>
+  <div class="detail-figure">
+    <%= moon_icon_svg(moon.illumination, moon.waxing, 160, southern: weather.latitude.to_f.negative?) %>
   </div>
 </div>
 

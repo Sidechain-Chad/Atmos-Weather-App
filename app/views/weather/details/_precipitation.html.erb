@@ -1,6 +1,6 @@
 <%
   precip_unit = units == "imperial" ? "in" : "mm"
-  total24 = format("%.1f", weather.daily["precipitation_sum"]&.[](0) || 0)
+  total24 = precipitation_amount(weather.daily["precipitation_sum"]&.[](0), units)
   pop = hourly_window(weather, "precipitation_probability")
   amounts = hourly_window(weather, "precipitation")
   pop_times = hourly_window(weather, "time")

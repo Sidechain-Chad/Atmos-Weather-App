@@ -1,9 +1,11 @@
-<% if climate_average %>
+<% if climate_average && weather.daily["temperature_2m_max"][0] %>
   <%
-    today_high = wx_round(weather.daily["temperature_2m_max"][0])
-    today_low = wx_round(weather.daily["temperature_2m_min"][0])
-    diff = (weather.daily["temperature_2m_max"][0] - climate_average.avg_high).round(1)
-    diff_low = (weather.daily["temperature_2m_min"][0] - climate_average.avg_low).round(1)
+    high = weather.daily["temperature_2m_max"][0]
+    low = weather.daily["temperature_2m_min"][0]
+    today_high = wx_round(high)
+    today_low = wx_round(low)
+    diff = (high - climate_average.avg_high).round(1)
+    diff_low = low && (low - climate_average.avg_low).round(1)
     today_month = Date.parse(weather.current["time"]).month
   %>
   <div class="detail-hero">
@@ -17,10 +19,10 @@
   <% if annual_climate.present? %>
     <div class="detail-section">
       <div class="detail-section-hd">ANNUAL TEMPERATURE</div>
-      <%= annual_temperature_chart_svg(annual_climate, today_month: today_month, today_hi: today_high, today_lo: today_low) %>
-      <div style="display:flex;gap:14px;margin-top:4px;font-size:12px;color:rgba(255,255,255,0.7)">
-        <span style="display:flex;align-items:center;gap:6px"><span style="width:16px;height:2px;background:#ff9966;display:inline-block"></span>Average High</span>
-        <span style="display:flex;align-items:center;gap:6px"><span style="width:16px;height:2px;background:#74b9ff;display:inline-block"></span>Average Low</span>
+      <%= annual_temperature_chart_svg(annual_climate, today_month: today_month, today_hi: high, today_lo: low) %>
+      <div class="chart-legend chart-legend--close">
+        <span class="legend-item"><span class="legend-swatch legend-swatch--high"></span>Average High</span>
+        <span class="legend-item"><span class="legend-swatch legend-swatch--low"></span>Average Low</span>
       </div>
     </div>
   <% end %>
@@ -29,7 +31,7 @@
     <div class="detail-section-hd">TODAY VS. AVERAGE</div>
     <div class="detail-stats">
       <div class="detail-stat"><div class="lbl">Today High</div><div class="val"><%= today_high %>°</div><div class="sub"><%= diff >= 0 ? "+" : "" %><%= diff %>° vs avg</div></div>
-      <div class="detail-stat"><div class="lbl">Today Low</div><div class="val"><%= today_low %>°</div><div class="sub"><%= diff_low >= 0 ? "+" : "" %><%= diff_low %>° vs avg</div></div>
+      <div class="detail-stat"><div class="lbl">Today Low</div><div class="val"><%= today_low %>°</div><div class="sub"><%= diff_low.nil? ? "—" : "#{"+" if diff_low >= 0}#{diff_low}° vs avg" %></div></div>
       <div class="detail-stat"><div class="lbl">Avg. High</div><div class="val"><%= climate_average.avg_high %>°</div></div>
       <div class="detail-stat"><div class="lbl">Avg. Low</div><div class="val"><%= climate_average.avg_low %>°</div></div>
     </div>

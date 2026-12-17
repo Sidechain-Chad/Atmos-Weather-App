@@ -392,18 +392,6 @@ body {
   line-height: 1.1;
 }
 
-.hero-region {
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.7);
-  margin-top: 2px;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 90%;
-}
-@media (max-width: 380px) { .hero-region { font-size: 12px; } }
-
 .hero-temp {
   font-size: clamp(96px, calc(96px + 48 * ((100vw - 360px) / 280)), 144px);
   font-weight: 200;
@@ -820,6 +808,11 @@ body {
   flex-direction: column;
   justify-content: space-between;
 }
+/* .city-pill is a <button>: reset the browser's button text styles, and lay
+   out its inner <span>s as blocks (buttons may only contain phrasing content). */
+.city-pill { font: inherit; color: inherit; text-align: left; }
+.city-pill span { display: block; }
+.city-pill .city-pill-row { display: flex; justify-content: space-between; align-items: flex-end; }
 .city-pill:hover { background: rgba(255, 255, 255, 0.14); }
 .city-pill.active { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.3); }
 .city-pill .name { font-size: 13px; font-weight: 500; }
@@ -1159,6 +1152,12 @@ body {
 
 /* ---- Rails port additions (units toggle, toast, footer, transitions) ---- */
 turbo-frame { display: contents; }
+/* Lazy frames (loading="lazy") need a real box: Turbo watches them with an
+   IntersectionObserver, which never reports a display: contents element as
+   visible, so the lazy load would never fire. The averages frame then sits
+   in the cards grid itself, so its card stretches to fill the grid cell. */
+turbo-frame.lazy-section { display: block; }
+.cards > turbo-frame.lazy-section > .card { height: 100%; }
 .units-toggle { display:flex; gap:4px; background:rgba(255,255,255,0.08); padding:3px; border-radius:10px; }
 .units-toggle .u-btn { border:none; background:transparent; color:var(--fg-55,rgba(255,255,255,0.6)); font:inherit; font-size:13px; padding:4px 10px; border-radius:8px; cursor:pointer; transition:background .2s,color .2s; }
 .units-toggle .u-btn.active { background:rgba(255,255,255,0.9); color:#1a1a2a; font-weight:600; }
@@ -1201,4 +1200,78 @@ turbo-frame { display: contents; }
   text-transform: uppercase;
   font-weight: 500;
   margin-bottom: 12px;
+}
+
+/* ---- Card + detail building blocks ----
+   Named versions of what used to be inline styles in the views. Kept after
+   the component rules above so they win the same cascade (including the
+   small-screen media queries) the inline styles did. */
+.card-val--md { font-size: 26px; }
+.sun-arc + .card-sub { margin-top: 2px; }
+.aqi-scale + .card-sub { margin-top: 8px; }
+.precip-window { margin-top: 4px; }
+.precip-axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--fg-55); margin-top: 6px; }
+.mini-big-unit { font-size: 18px; opacity: .7; }
+
+/* Graphic on the left, numbers on the right (wind, pressure, moon cards). */
+.card-split { display: flex; align-items: center; gap: 10px; }
+.card-split--tight { gap: 8px; }
+.reading { font-size: 22px; font-weight: 300; letter-spacing: -0.02em; }
+.reading-unit { font-size: 12px; opacity: .7; margin-left: 3px; }
+.reading-sm { font-size: 13px; font-weight: 400; }
+.reading-sm .reading-unit { font-size: 10px; margin-left: 2px; }
+.reading-label { font-size: 11px; color: var(--fg-55); margin-top: 2px; letter-spacing: 0.05em; }
+.reading-label--spaced { margin-top: 10px; }
+.reading-note { font-size: 11px; color: var(--fg-55); margin-top: 4px; }
+.reading-note--close { margin-top: 2px; }
+.moon-phase { font-size: 15px; font-weight: 500; }
+
+/* Pollen level meters: one segment per level, lit up to the current level. */
+.level-0 { --level-color: #6ecf6c; }
+.level-1 { --level-color: #c2d84a; }
+.level-2 { --level-color: #f2b84a; }
+.level-3 { --level-color: #f29537; }
+.level-text { color: var(--level-color); }
+.level-meter { display: flex; gap: 3px; margin-top: 10px; margin-bottom: 8px; }
+.level-meter > div { flex: 1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.15); }
+.level-meter--lg { gap: 4px; margin: 0; }
+.level-meter--lg > div { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); }
+.level-meter > div.is-on { background: var(--level-color); }
+.pollen-row { margin-bottom: 16px; }
+.pollen-row-hd { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; }
+
+/* Detail pages */
+.detail-figure { display: flex; justify-content: center; padding: 10px 0; }
+.detail-figure--tight { padding: 8px 0; }
+.detail-hero-val--phrase { font-size: clamp(48px, calc(48px + 24 * ((100vw - 360px) / 280)), 72px); }
+.detail-scale--uv { background: linear-gradient(90deg, #6ecf6c 0%, #f2d84a 30%, #f59537 55%, #e74c3c 80%, #9b59b6 100%); }
+.detail-scale--aqi { background: linear-gradient(90deg, #6ecf6c 0%, #f2d84a 33%, #f59537 50%, #e74c3c 67%, #9b59b6 100%); }
+.chart-legend { display: flex; gap: 14px; margin-top: 10px; font-size: 12px; color: rgba(255, 255, 255, 0.7); }
+.chart-legend--close { margin-top: 4px; }
+.legend-item { display: flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 16px; height: 2px; display: inline-block; background: var(--swatch); }
+.legend-swatch--high { --swatch: #ff9966; }
+.legend-swatch--low { --swatch: #74b9ff; }
+.legend-swatch--feels { --swatch: #ffb467; }
+.legend-swatch--actual { --swatch: rgba(255, 255, 255, 0.4); }
+
+/* ---- Accessibility: keyboard focus + reduced motion ---- */
+/* A visible ring for keyboard users only (:focus-visible skips mouse/touch
+   focus). Placed last so it wins over component rules like .search-input's
+   `outline: none`. */
+:where(a, button, input, [tabindex]):focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 2px;
+}
+
+/* Keeps the sky colours and overlays (they still convey the weather) but
+   drops the movement: no falling particles, no drifting clouds/fog, no
+   twinkling stars, no lightning flashes, no page slide-in. The search
+   spinner keeps spinning since it signals loading. */
+@media (prefers-reduced-motion: reduce) {
+  .raindrop, .snowflake, .hailstone, .thunder-overlay .bolt { display: none; }
+  .cloud-blob, .star, .fog-overlay::before, .fog-overlay::after { animation-play-state: paused !important; }
+  .thunder-overlay.flash-bright, .thunder-overlay.flash-dim { background: transparent; }
+  .detail { animation: none; }
+  .card:active { transform: none; }
 }

@@ -15,16 +15,24 @@ module ClimateAverageService
   # months), so a handful of years is enough without the request count
   # ballooning the way a per-month/per-year matrix would.
   ANNUAL_YEARS_BACK = 3
+  # A complete result is kept for a week. A partial one (some years lost to
+  # 429s) is kept only briefly so the next visit gets a chance to fill it in,
+  # and a total failure (nil) isn't cached at all.
+  COMPLETE_TTL = 7.days
+  PARTIAL_TTL = 1.hour
 
   Result = Struct.new(:avg_high, :avg_low, :years, keyword_init: true)
 
   def self.fetch(lat, lon, date, units: "metric")
     cache_key = "climate_average/#{lat.round(2)}/#{lon.round(2)}/#{date.strftime('%m-%d')}/#{units}"
-    Rails.cache.fetch(cache_key, expires_in: 7.days) { compute(lat, lon, date, units) }
+    cached(cache_key) do
+      result = compute(lat, lon, date, units)
+      [result, result && result.years == sample_dates(date).size]
+    end
   end
 
   def self.compute(lat, lon, date, units)
-    dates = ((date.year - YEARS_BACK)...date.year).filter_map { |y| same_day_in(y, date) }
+    dates = sample_dates(date)
     results = fetch_in_batches(lat, lon, dates, units)
 
     dates.each_index.select { |i| results[i].nil? }.each do |i|
@@ -38,11 +46,25 @@ module ClimateAverageService
     Result.new(avg_high: average(highs), avg_low: average(lows), years: pairs.size)
   end
 
+  def self.sample_dates(date)
+    ((date.year - YEARS_BACK)...date.year).filter_map { |y| same_day_in(y, date) }
+  end
+
+  # Yields for [value, complete?] on a cache miss, and stores the value for
+  # COMPLETE_TTL or PARTIAL_TTL accordingly (nil is never stored).
+  def self.cached(cache_key)
+    hit = Rails.cache.read(cache_key)
+    return hit unless hit.nil?
+
+    value, complete = yield
+    Rails.cache.write(cache_key, value, expires_in: complete ? COMPLETE_TTL : PARTIAL_TTL) unless value.nil?
+    value
+  end
+
   def self.fetch_in_batches(lat, lon, dates, units)
     results = []
     dates.each_slice(BATCH_SIZE) do |batch|
-      threads = batch.map { |d| Thread.new { fetch_day(lat, lon, d, units) } }
-      results.concat(threads.map(&:value))
+      results.concat(ConcurrentFetch.map(batch) { |d| fetch_day(lat, lon, d, units) })
     end
     results
   end
@@ -75,13 +97,14 @@ module ClimateAverageService
   # real accuracy gain at this chart's scale.
   def self.fetch_annual(lat, lon, units: "metric")
     cache_key = "climate_average_annual/#{lat.round(2)}/#{lon.round(2)}/#{units}"
-    Rails.cache.fetch(cache_key, expires_in: 7.days) { compute_annual(lat, lon, units) }
+    cached(cache_key) { compute_annual(lat, lon, units) }
   end
 
+  # Returns [monthly, complete?].
   def self.compute_annual(lat, lon, units)
     years = ((Date.current.year - ANNUAL_YEARS_BACK)...Date.current.year).to_a
     by_year = years.filter_map { |y| fetch_year(lat, lon, y, units) }
-    return nil if by_year.empty?
+    return [nil, false] if by_year.empty?
 
     monthly = (1..12).filter_map do |month|
       highs = by_year.flat_map { |data| data[month]&.map(&:first) || [] }
@@ -90,7 +113,7 @@ module ClimateAverageService
 
       { month: month, avg_high: average(highs), avg_low: average(lows) }
     end
-    monthly.presence
+    [monthly.presence, by_year.size == years.size]
   end
 
   def self.fetch_year(lat, lon, year, units)
@@ -114,5 +137,5 @@ module ClimateAverageService
     nil
   end
 
-  private_class_method :fetch_in_batches, :fetch_day, :same_day_in, :average, :compute_annual, :fetch_year
+  private_class_method :sample_dates, :cached, :fetch_in_batches, :fetch_day, :same_day_in, :average, :compute_annual, :fetch_year
 end

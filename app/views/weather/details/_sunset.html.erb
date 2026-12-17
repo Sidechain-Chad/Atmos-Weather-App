@@ -1,6 +1,11 @@
 <%
   sunrise = weather.daily["sunrise"][0].to_s[11, 5]
   sunset = weather.daily["sunset"][0].to_s[11, 5]
+%>
+<% if sunrise.blank? || sunset.blank? %>
+  <div class="detail-hero"><div class="detail-hero-sub">Sunrise and sunset times aren't available for this location right now.</div></div>
+<% else %>
+<%
   local_hour = weather.current["time"].to_s[11, 2].to_i
   sr_h, sr_m = sunrise.split(":").map(&:to_i)
   ss_h, ss_m = sunset.split(":").map(&:to_i)
@@ -47,3 +52,4 @@
     <div class="row"><span class="k">Astronomical Night</span><span class="v"><%= astro_pm %></span></div>
   </div>
 </div>
+<% end %>
