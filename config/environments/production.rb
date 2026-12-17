@@ -56,14 +56,30 @@ Rails.application.configure do
   # want to log everything, set the level to "debug".
   config.log_level = ENV.fetch("RAILS_LOG_LEVEL", "info")
 
-  # Rails.cache backs both the 10-minute weather API response cache and the
-  # 6-hour stale-fallback copy (see WeatherService), so it needs to actually
-  # retain entries in production, not just fall back to the default file
-  # store. This app runs as a single Render instance, so an in-process
-  # memory store is fine. The tradeoff is that the cache (and any stale
-  # fallback data) is lost on every restart/deploy. If this ever scales to
-  # multiple instances, switch to a shared store like Redis or solid_cache.
-  config.cache_store = :memory_store
+  # Rails.cache backs the 10-minute weather API cache, its 6-hour stale
+  # fallback (see WeatherService) and the climate averages (see
+  # ClimateAverageService), which keep the app under Open-Meteo's rate limits.
+  #
+  # With REDIS_URL set (e.g. a Render Key Value instance), the cache lives in
+  # Redis, so it survives restarts, deploys and free-tier spin-downs. A file
+  # store wouldn't: Render's disk is wiped on each of those. If Redis can't be
+  # reached, the store logs it and behaves like a cache miss instead of
+  # raising, so the app keeps working, just uncached. The short timeouts stop
+  # a slow Redis from holding up page loads. `pool: false` uses one shared
+  # (thread-safe) Redis client instead of a connection pool: Rails 7.1's pool
+  # setup is incompatible with connection_pool 3.x, and this app's light cache
+  # traffic doesn't need one.
+  #
+  # Without REDIS_URL: an in-process memory store. Fine for one instance, but
+  # emptied on every restart/deploy.
+  config.cache_store =
+    if ENV["REDIS_URL"].present?
+      [:redis_cache_store, { url: ENV["REDIS_URL"], namespace: "atmos",
+                             connect_timeout: 2, read_timeout: 1, write_timeout: 1, reconnect_attempts: 1,
+                             pool: false }]
+    else
+      :memory_store
+    end
 
   # Enable locale fallbacks for I18n (makes lookups for any locale fall back to
   # the I18n.default_locale when a translation cannot be found).

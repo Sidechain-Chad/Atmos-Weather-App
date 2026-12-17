@@ -28,3 +28,7 @@ How to run it
 4. Run `bin/rails server` and visit `http://localhost:3000`.
 
 Alternatively, build and run it with Docker: `docker build -t atmos-weather . && docker run -p 3000:3000 atmos-weather`.
+
+Caching
+
+Weather responses and climate averages are cached to stay inside Open-Meteo's free-tier rate limits. By default the cache is in memory, so it starts empty after every restart or deploy. To keep it across restarts, set `REDIS_URL` (for example, a Render Key Value instance's internal URL) and the app uses Redis instead. If Redis is unreachable, the app keeps working uncached.

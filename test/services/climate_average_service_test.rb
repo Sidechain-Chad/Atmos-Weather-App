@@ -2,11 +2,13 @@ require "test_helper"
 require "minitest/mock"
 
 class ClimateAverageServiceTest < ActiveSupport::TestCase
+  YEARS = ClimateAverageService::YEARS_BACK
+
   test "averages correctly over stubbed years" do
     date = Date.new(2020, 6, 15)
-    years = ((date.year - ClimateAverageService::YEARS_BACK)...date.year).to_a
+    years = ((date.year - YEARS)...date.year).to_a
 
-    HttpJson.stub :get, ->(url, params = {}) { archive_json_for(Date.parse(params[:start_date]).year) } do
+    HttpJson.stub :get, ->(url, params = {}) { archive_json(params) } do
       result = ClimateAverageService.fetch(1.0, 2.0, date, units: "metric")
 
       expected_high = years.map { |y| 20 + (y % 10) }.sum / years.size.to_f
@@ -20,8 +22,7 @@ class ClimateAverageServiceTest < ActiveSupport::TestCase
 
   test "retries a failing year once and skips it if the retry also fails" do
     date = Date.new(2020, 6, 15)
-    years = ((date.year - ClimateAverageService::YEARS_BACK)...date.year).to_a
-    failing_year = years.first
+    failing_year = date.year - YEARS
     call_counts = Hash.new(0)
 
     HttpJson.stub :get, ->(url, params = {}) {
@@ -29,20 +30,62 @@ class ClimateAverageServiceTest < ActiveSupport::TestCase
       call_counts[year] += 1
       raise WeatherApiError, "down" if year == failing_year
 
-      archive_json_for(year)
+      archive_json(params)
     } do
       result = ClimateAverageService.fetch(3.0, 4.0, date, units: "metric")
 
-      assert_equal years.size - 1, result.years
+      assert_equal YEARS - 1, result.years
       assert_equal 2, call_counts[failing_year]
     end
   end
 
   test "returns nil when every year fails" do
     HttpJson.stub :get, ->(*) { raise WeatherApiError, "down" } do
-      result = ClimateAverageService.fetch(5.0, 6.0, Date.new(2020, 6, 15), units: "metric")
+      assert_nil ClimateAverageService.fetch(5.0, 6.0, Date.new(2020, 6, 15), units: "metric")
+    end
+  end
 
-      assert_nil result
+  # Open-Meteo bills a request for up to 2 weeks of data as one API call, so
+  # each per-year request fetches a 14-day block and that block serves the
+  # next 13 days from cache.
+  test "one round of requests (each at most 14 days) serves a whole 14-day block" do
+    requests = []
+    with_memory_cache do
+      HttpJson.stub :get, ->(url, params = {}) { requests << params; archive_json(params) } do
+        (Date.new(2020, 1, 1)..Date.new(2020, 1, 14)).each do |day|
+          assert_equal YEARS, ClimateAverageService.fetch(1.0, 2.0, day).years, "no data for #{day}"
+        end
+        assert_equal YEARS, requests.size, "the block should be fetched once, one request per year"
+        assert(requests.all? { |p| (Date.parse(p[:end_date]) - Date.parse(p[:start_date])).to_i == 13 })
+
+        ClimateAverageService.fetch(1.0, 2.0, Date.new(2020, 1, 15))
+        assert_equal YEARS * 2, requests.size, "the next day starts a new block"
+      end
+    end
+  end
+
+  test "the year-end block never requests into the following year" do
+    requests = []
+    HttpJson.stub :get, ->(url, params = {}) { requests << params; archive_json(params) } do
+      assert_equal YEARS, ClimateAverageService.fetch(1.0, 2.0, Date.new(2020, 12, 31)).years
+    end
+    assert(requests.all? { |p| Date.parse(p[:start_date]).year == Date.parse(p[:end_date]).year })
+  end
+
+  test "Feb 29 averages over leap years only" do
+    HttpJson.stub :get, ->(url, params = {}) { archive_json(params) } do
+      result = ClimateAverageService.fetch(1.0, 2.0, Date.new(2020, 2, 29))
+      assert_equal 2, result.years # 2012 and 2016 are the leap years in 2010–2019
+    end
+  end
+
+  test "a block crossing Feb 29 still covers every day in a non-leap year" do
+    # 2021 isn't a leap year; its block Feb 26–Mar 11 must reach Mar 11 in the
+    # leap years too, where Feb 29 takes up one extra day of the range.
+    HttpJson.stub :get, ->(url, params = {}) { archive_json(params) } do
+      day = Date.new(2021, 3, 11)
+      assert_equal ClimateAverageService.send(:block_start, day), Date.new(2021, 2, 26)
+      assert_equal YEARS, ClimateAverageService.fetch(1.0, 2.0, day).years
     end
   end
 
@@ -52,35 +95,32 @@ class ClimateAverageServiceTest < ActiveSupport::TestCase
         assert_nil ClimateAverageService.fetch(7.0, 8.0, Date.new(2020, 6, 15))
       end
 
-      HttpJson.stub :get, ->(url, params = {}) { archive_json_for(Date.parse(params[:start_date]).year) } do
-        result = ClimateAverageService.fetch(7.0, 8.0, Date.new(2020, 6, 15))
-
-        assert_equal ClimateAverageService::YEARS_BACK, result&.years
+      HttpJson.stub :get, ->(url, params = {}) { archive_json(params) } do
+        assert_equal YEARS, ClimateAverageService.fetch(7.0, 8.0, Date.new(2020, 6, 15))&.years
       end
     end
   end
 
-  test "caches a partial result only briefly, a complete one for a week" do
+  test "caches a partial block only briefly, a complete one for the block's span" do
     date = Date.new(2020, 6, 15)
-    failing_year = date.year - ClimateAverageService::YEARS_BACK
+    failing_year = date.year - YEARS
     with_memory_cache do
       HttpJson.stub :get, ->(url, params = {}) {
-        year = Date.parse(params[:start_date]).year
-        raise WeatherApiError, "429" if year == failing_year
+        raise WeatherApiError, "429" if Date.parse(params[:start_date]).year == failing_year
 
-        archive_json_for(year)
+        archive_json(params)
       } do
-        assert_equal ClimateAverageService::YEARS_BACK - 1, ClimateAverageService.fetch(9.0, 10.0, date).years
+        assert_equal YEARS - 1, ClimateAverageService.fetch(9.0, 10.0, date).years
       end
 
       travel 2.hours
-      HttpJson.stub :get, ->(url, params = {}) { archive_json_for(Date.parse(params[:start_date]).year) } do
-        assert_equal ClimateAverageService::YEARS_BACK, ClimateAverageService.fetch(9.0, 10.0, date).years
+      HttpJson.stub :get, ->(url, params = {}) { archive_json(params) } do
+        assert_equal YEARS, ClimateAverageService.fetch(9.0, 10.0, date).years
       end
 
-      travel 6.days
-      HttpJson.stub :get, ->(*) { flunk "complete result should still be cached" } do
-        assert_equal ClimateAverageService::YEARS_BACK, ClimateAverageService.fetch(9.0, 10.0, date).years
+      travel 13.days
+      HttpJson.stub :get, ->(*) { flunk "complete block should still be cached" } do
+        assert_equal YEARS, ClimateAverageService.fetch(9.0, 10.0, date).years
       end
     end
   end
@@ -114,6 +154,24 @@ class ClimateAverageServiceTest < ActiveSupport::TestCase
     end
   end
 
+  test "a complete annual result is cached for weeks, but refreshed in a new year" do
+    travel_to Time.zone.local(2026, 3, 1)
+    calls = 0
+    fetch_stub = ->(url, params = {}) { calls += 1; annual_json_for(Date.parse(params[:start_date]).year) }
+    with_memory_cache do
+      HttpJson.stub(:get, fetch_stub) { ClimateAverageService.fetch_annual(13.0, 14.0) }
+      assert_equal ClimateAverageService::ANNUAL_YEARS_BACK, calls
+
+      travel 20.days
+      HttpJson.stub(:get, fetch_stub) { assert_equal 12, ClimateAverageService.fetch_annual(13.0, 14.0).size }
+      assert_equal ClimateAverageService::ANNUAL_YEARS_BACK, calls, "complete annual result should still be cached"
+
+      travel_to Time.zone.local(2027, 1, 2)
+      HttpJson.stub(:get, fetch_stub) { ClimateAverageService.fetch_annual(13.0, 14.0) }
+      assert_equal ClimateAverageService::ANNUAL_YEARS_BACK * 2, calls, "a new year averages a new set of years"
+    end
+  end
+
   private
 
   def with_memory_cache(&block)
@@ -126,7 +184,12 @@ class ClimateAverageServiceTest < ActiveSupport::TestCase
                    "temperature_2m_max" => days.map { 20.0 }, "temperature_2m_min" => days.map { 10.0 } } }
   end
 
-  def archive_json_for(year)
-    { "daily" => { "temperature_2m_max" => [20 + (year % 10)], "temperature_2m_min" => [10 + (year % 10)] } }
+  # Archive response for the requested date range: every day of year Y has a
+  # high of 20 + Y % 10 and a low of 10 + Y % 10.
+  def archive_json(params)
+    days = (Date.parse(params[:start_date])..Date.parse(params[:end_date])).to_a
+    { "daily" => { "time" => days.map(&:iso8601),
+                   "temperature_2m_max" => days.map { |d| 20 + (d.year % 10) },
+                   "temperature_2m_min" => days.map { |d| 10 + (d.year % 10) } } }
   end
 end
