@@ -1,0 +1,12 @@
+<%# Averages card: comparison once climate_average is known, else a placeholder. %>
+<%= link_to weather_metric_path("averages"), class: "card", data: { turbo_frame: "_top" } do %>
+  <div class="card-hd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg><span>Averages</span></div>
+  <% if climate_average && today_high %>
+    <% avg_diff = (today_high - climate_average.avg_high).round(1) %>
+    <div class="mini-big"><%= avg_diff >= 0 ? "+" : "" %><%= avg_diff %>°</div>
+    <div class="card-sub">Today is <%= avg_diff >= 0 ? "warmer" : "cooler" %> than the <%= climate_average.years %>-year average of <%= wx_round(climate_average.avg_high) %>°.</div>
+  <% else %>
+    <div class="mini-big">10-yr</div>
+    <div class="card-sub">See how today compares to the historical average.</div>
+  <% end %>
+<% end %>

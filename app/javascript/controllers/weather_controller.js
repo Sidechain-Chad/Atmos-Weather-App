@@ -63,6 +63,7 @@ export default class extends Controller {
   // state) and resync the (non-permanent) UI to match.
   connect() {
     this.selectedIndex = -1
+    this._searchSeq = 0
     this.initStars()
     this.initSound()
     this.dashboardLoaded()
@@ -230,8 +231,14 @@ export default class extends Controller {
   // Turbo would also swap the frame's content for its "Content missing"
   // placeholder. preventDefault() suppresses that swap. The frame's last
   // successfully rendered content is left exactly as-is either way.
+  //
+  // These events bubble, so a failure in one of the lazy sections nested
+  // inside the dashboard (averages card, My Locations) lands here too. Those
+  // just keep their placeholder content: no banner and no dashboard retry,
+  // since the dashboard itself loaded fine.
   handleDashboardFrameFailure(event) {
     event.preventDefault()
+    if (event.target !== this.dashboardTarget) return
     this.hideSpinner()
 
     const autoRetrying = !this._retryScheduled
@@ -278,7 +285,14 @@ export default class extends Controller {
   // page). Reads conditionData fresh from the current page's DOM each time,
   // so overlays/palette/sound all re-derive correctly after a Drive visit's
   // body swap. Nothing here is cached from a previous connect.
-  dashboardLoaded() {
+  //
+  // turbo:frame-load bubbles, so the lazy sections nested inside the
+  // dashboard frame also trigger this action when they load. Those are
+  // ignored: re-running it would restart the thunder/FX and reset the retry
+  // state for a dashboard that didn't change. connect() calls it without an
+  // event.
+  dashboardLoaded(event) {
+    if (event && this.hasDashboardTarget && event.target !== this.dashboardTarget) return
     this.hideSpinner()
     // Only reachable via a successful turbo:frame-load, which means Turbo
     // just replaced the frame body wholesale, so any retry banner is already
@@ -425,43 +439,101 @@ export default class extends Controller {
   }
 
   // ============ search ============
+  // The input is an ARIA combobox (see _search_bar.html.erb): focus stays in
+  // the input while arrow keys move a highlighted option, exposed to screen
+  // readers via aria-activedescendant / aria-selected.
   async handleInput() {
     const q = this.cityInputTarget.value.trim()
     clearTimeout(this.searchTimeout)
-    if (q.length < 2) { this.searchResultsTarget.innerHTML = ""; return }
+    if (q.length < 2) { this.clearSearchResults(); return }
+    // Each lookup gets a sequence number so a slow, stale response can't
+    // overwrite newer results, or reopen the list after it was cleared.
+    const seq = ++this._searchSeq
     this.searchTimeout = setTimeout(async () => {
       try {
         const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=en&format=json`)
         const json = await res.json()
-        this.renderSearch(json.results || [])
+        if (seq === this._searchSeq) this.renderSearch(json.results || [])
       } catch { /* ignore */ }
     }, 250)
   }
+
+  // Built with DOM APIs rather than an innerHTML template, because place
+  // names come from a third-party API: text set via textContent/dataset can
+  // never be parsed as markup (and names containing quotes or "<" render as-is).
   renderSearch(results) {
+    if (!results.length) { this.clearSearchResults(); return }
     this.selectedIndex = -1
-    if (!results.length) { this.searchResultsTarget.innerHTML = ""; return }
-    this.searchResultsTarget.innerHTML = results.map((r, i) => `
-      <div class="search-result" data-idx="${i}"
-           data-lat="${r.latitude}" data-lon="${r.longitude}"
-           data-name="${r.name}" data-country="${r.country_code || ""}">
-        <div><div>${r.name}</div><div class="region">${[r.admin1, r.country].filter(Boolean).join(", ")}</div></div>
-      </div>`).join("")
-    this.searchResultsTarget.querySelectorAll(".search-result").forEach(el => {
-      el.addEventListener("mousedown", () => {
-        const d = el.dataset
-        this.cityInputTarget.value = ""
-        this.searchResultsTarget.innerHTML = ""
-        this.navigate({ lat: d.lat, lon: d.lon, name: d.name, country: d.country })
+    const rows = results.map((r, i) => {
+      const el = document.createElement("div")
+      el.className = "search-result"
+      el.id = `search-result-${i}`
+      el.setAttribute("role", "option")
+      el.setAttribute("aria-selected", "false")
+      Object.assign(el.dataset, {
+        idx: i, lat: r.latitude, lon: r.longitude, name: r.name ?? "", country: r.country_code ?? "",
       })
+
+      const name = document.createElement("div")
+      name.textContent = r.name ?? ""
+      const region = document.createElement("div")
+      region.className = "region"
+      region.textContent = [r.admin1, r.country].filter(Boolean).join(", ")
+      const text = document.createElement("div")
+      text.append(name, region)
+      el.append(text)
+
+      // mousedown (not click) so the pick lands before the input loses focus.
+      el.addEventListener("mousedown", () => this.selectResult(el))
+      return el
     })
+    this.searchResultsTarget.replaceChildren(...rows)
+    this.cityInputTarget.setAttribute("aria-expanded", "true")
+    this.cityInputTarget.removeAttribute("aria-activedescendant")
   }
+
+  // Arrows move the highlight, Enter picks the highlighted result (or the
+  // first one if none is highlighted yet), Escape closes the list.
   handleKeydown(e) {
-    const items = this.searchResultsTarget.querySelectorAll(".search-result")
+    if (e.key === "Escape") { this.clearSearchResults(); return }
+    const items = [...this.searchResultsTarget.querySelectorAll(".search-result")]
     if (!items.length) return
-    if (e.key === "ArrowDown") { this.selectedIndex = Math.min(this.selectedIndex + 1, items.length - 1); e.preventDefault() }
-    else if (e.key === "ArrowUp") { this.selectedIndex = Math.max(this.selectedIndex - 1, 0); e.preventDefault() }
-    else if (e.key === "Enter") { e.preventDefault(); if (items[this.selectedIndex]) items[this.selectedIndex].dispatchEvent(new Event("mousedown")); return }
-    items.forEach((el, i) => el.classList.toggle("active", i === this.selectedIndex))
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault()
+      this.highlightResult(items, Math.min(this.selectedIndex + 1, items.length - 1))
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault()
+      this.highlightResult(items, Math.max(this.selectedIndex - 1, 0))
+    } else if (e.key === "Enter") {
+      e.preventDefault()
+      this.selectResult(items[this.selectedIndex] ?? items[0])
+    }
+  }
+
+  highlightResult(items, index) {
+    this.selectedIndex = index
+    items.forEach((el, i) => {
+      el.classList.toggle("active", i === index)
+      el.setAttribute("aria-selected", String(i === index))
+    })
+    this.cityInputTarget.setAttribute("aria-activedescendant", items[index].id)
+  }
+
+  selectResult(el) {
+    const d = el.dataset
+    this.cityInputTarget.value = ""
+    this.clearSearchResults()
+    this.navigate({ lat: d.lat, lon: d.lon, name: d.name, country: d.country })
+  }
+
+  clearSearchResults() {
+    this._searchSeq = (this._searchSeq ?? 0) + 1
+    clearTimeout(this.searchTimeout)
+    this.selectedIndex = -1
+    this.searchResultsTarget.replaceChildren()
+    this.cityInputTarget.setAttribute("aria-expanded", "false")
+    this.cityInputTarget.removeAttribute("aria-activedescendant")
   }
 
   // ============ sky + FX (ported from apple-app.jsx) ============

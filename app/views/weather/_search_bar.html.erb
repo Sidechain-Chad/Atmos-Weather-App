@@ -5,9 +5,11 @@
     <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
   </svg>
   <input class="search-input" type="text" autocomplete="off"
-         placeholder="Search for a city"
+         placeholder="Search for a city" aria-label="Search for a city"
+         role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results"
          data-weather-target="cityInput"
          data-action="input->weather#handleInput keydown->weather#handleKeydown">
   <span class="loader" data-weather-target="spinner" style="display:none"></span>
-  <div class="search-results" data-weather-target="searchResults"></div>
+  <div class="search-results" id="search-results" role="listbox" aria-label="Matching cities"
+       data-weather-target="searchResults"></div>
 </div>

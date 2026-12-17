@@ -1,22 +1,14 @@
-<% if locations.present? %>
+<%# The pills render straight away from the cookie (names, coords, clickable),
+    then their readings fill in from locations_section once the row scrolls
+    near the viewport. The heading wrapper stays outside the frame so the
+    dashboard's fade-in (which targets .my-locations) isn't undone when the
+    frame's content is swapped. %>
+<% if pills.present? %>
   <div class="my-locations">
     <div class="my-locations-hd">MY LOCATIONS</div>
-    <div class="cities-row-a" data-controller="drag-scroll">
-      <% locations.each do |loc| %>
-        <div class="city-pill <%= "active" if loc.name == current&.name && loc.country.to_s == current&.country.to_s %>"
-             data-action="click->weather#navigateToLocation"
-             data-lat="<%= loc.latitude %>" data-lon="<%= loc.longitude %>"
-             data-name="<%= loc.name %>" data-country="<%= loc.country %>">
-          <div>
-            <div class="name"><%= loc.name %></div>
-            <div class="tz"><%= loc.condition.label %></div>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:flex-end">
-            <div class="temp"><%= wx_round(loc.current["temperature_2m"]) %>°</div>
-            <%= wx_icon(loc.condition.kind, 24) %>
-          </div>
-        </div>
-      <% end %>
-    </div>
+    <%= turbo_frame_tag "my_locations", loading: :lazy, class: "lazy-section",
+          src: weather_locations_section_path(name: current&.name, country: current&.country, units: units) do %>
+      <%= render "location_pills", pills: pills, current: current %>
+    <% end %>
   </div>
 <% end %>

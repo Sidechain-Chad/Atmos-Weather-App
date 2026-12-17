@@ -5,6 +5,15 @@ require "json"
 module HttpJson
   module_function
 
+  # Everything Net::HTTP can raise for a network-level failure: DNS
+  # (SocketError), timeouts (Net::Open/ReadTimeout < Timeout::Error),
+  # refused/reset/unreachable (Errno::* < SystemCallError), dropped
+  # connections (EOFError < IOError), TLS failures, and garbled responses.
+  NETWORK_ERRORS = [
+    SocketError, Timeout::Error, SystemCallError, IOError,
+    OpenSSL::SSL::SSLError, Net::HTTPBadResponse, Net::ProtocolError
+  ].freeze
+
   def get(url, params = {})
     uri = URI(url)
     uri.query = URI.encode_www_form(params)
@@ -13,7 +22,7 @@ module HttpJson
     raise WeatherApiError, "#{uri.host} responded with #{response.code}" unless response.is_a?(Net::HTTPSuccess)
 
     JSON.parse(response.body)
-  rescue SocketError, Timeout::Error, JSON::ParserError => e
+  rescue *NETWORK_ERRORS, JSON::ParserError => e
     raise WeatherApiError, e.message
   end
 end

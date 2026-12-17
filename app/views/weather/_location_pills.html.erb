@@ -1,0 +1,19 @@
+<div class="cities-row-a" data-controller="drag-scroll">
+  <% pills.each do |pill| %>
+    <% active = pill.name == current&.name.to_s && pill.country == current&.country.to_s %>
+    <button type="button" class="city-pill <%= "active" if active %>"
+            aria-current="<%= active %>"
+            data-action="click->weather#navigateToLocation"
+            data-lat="<%= pill.lat %>" data-lon="<%= pill.lon %>"
+            data-name="<%= pill.name %>" data-country="<%= pill.country %>">
+      <span>
+        <span class="name"><%= pill.name %></span>
+        <span class="tz"><%= pill.weather ? pill.weather.condition.label : "—" %></span>
+      </span>
+      <span class="city-pill-row">
+        <span class="temp"><%= pill.weather ? "#{wx_round(pill.weather.current["temperature_2m"])}°" : "—" %></span>
+        <%= wx_icon(pill.weather.condition.kind, 24) if pill.weather %>
+      </span>
+    </button>
+  <% end %>
+</div>

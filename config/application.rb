@@ -2,12 +2,11 @@ require_relative "boot"
 
 require "rails"
 
+# Only the frameworks this app uses: no database (ActiveRecord), background
+# jobs (ActiveJob), email (ActionMailer) or websockets (ActionCable).
 require "active_model/railtie"
-require "active_job/railtie"
 require "action_controller/railtie"
-require "action_mailer/railtie"
 require "action_view/railtie"
-require "action_cable/engine"
 require "rails/test_unit/railtie"
 
 # Require the gems listed in Gemfile, including any gems
