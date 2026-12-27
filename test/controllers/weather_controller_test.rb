@@ -3,7 +3,7 @@ require "minitest/mock"
 
 class WeatherControllerTest < ActionDispatch::IntegrationTest
   test "should get index" do
-    WeatherService.stub :fetch_by_city, fake_weather do
+    WeatherService.stub :fetch_default_city, fake_weather do
       ClimateAverageService.stub :fetch, fake_climate_average do
         get root_url
         assert_response :success
@@ -12,7 +12,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "index markup is zoomable, labelled and keyboard reachable" do
-    WeatherService.stub :fetch_by_city, fake_weather do
+    WeatherService.stub :fetch_default_city, fake_weather do
       WeatherService.stub :fetch_by_coords, fake_weather do
         ClimateAverageService.stub :fetch, fake_climate_average do
           post weather_locations_url, params: { name: "Cape Town", country: "ZA", lat: -33.9, lon: 18.4 }
@@ -32,7 +32,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "should get each metric detail page" do
-    WeatherService.stub :fetch_by_city, fake_weather do
+    WeatherService.stub :fetch_default_city, fake_weather do
       ClimateAverageService.stub :fetch, fake_climate_average do
         get root_url # establishes the atmos_lat/lon cookies show relies on
       end
@@ -54,7 +54,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
   # render with gaps rather than 500.
   test "renders the dashboard and every detail page when readings are missing" do
     failures = []
-    WeatherService.stub :fetch_by_city, sparse_weather do
+    WeatherService.stub :fetch_default_city, sparse_weather do
       WeatherService.stub :fetch_by_coords, sparse_weather do
         ClimateAverageService.stub :fetch, fake_climate_average do
           ClimateAverageService.stub :fetch_annual, fake_annual_climate do
@@ -73,7 +73,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "can save and remove a location" do
-    WeatherService.stub :fetch_by_city, fake_weather do
+    WeatherService.stub :fetch_default_city, fake_weather do
       WeatherService.stub :fetch_by_coords, fake_weather do
         ClimateAverageService.stub :fetch, fake_climate_average do
           get root_url
@@ -85,7 +85,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
           assert_match(/Saved/, @response.body)
           assert_match(/MY LOCATIONS/, @response.body)
 
-          delete "/weather/locations", params: { name: "Cape Town", country: "ZA" }
+          delete "/weather/locations", params: { name: "Cape Town", country: "ZA", lat: -33.9, lon: 18.4 }
           assert_redirected_to root_url
           follow_redirect!
           assert_no_match(/MY LOCATIONS/, @response.body)
@@ -95,7 +95,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "removes a saved location even when viewed at different coordinates" do
-    WeatherService.stub :fetch_by_city, fake_weather do
+    WeatherService.stub :fetch_default_city, fake_weather do
       WeatherService.stub :fetch_by_coords, fake_weather do
         ClimateAverageService.stub :fetch, fake_climate_average do
           # Saved from search at the city's centre...
@@ -118,7 +118,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
     oversized = [1, "not a hash", nil, true] + valid_entries
     fetched = []
 
-    WeatherService.stub :fetch_by_city, fake_weather do
+    WeatherService.stub :fetch_default_city, fake_weather do
       WeatherService.stub :fetch_by_coords, ->(lat, lon, **) { fetched << [lat, lon]; fake_weather } do
         ClimateAverageService.stub :fetch, fake_climate_average do
           cookies[:atmos_locations] = oversized.to_json
@@ -140,7 +140,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
     cookies[:atmos_lon] = "-0.1"
     cookies[:atmos_name] = "London"
     WeatherService.stub :fetch_by_coords, ->(*, **) { raise WeatherApiError.new("api.open-meteo.com responded with 429", status: 429) } do
-      WeatherService.stub :fetch_by_city, fake_weather do
+      WeatherService.stub :fetch_default_city, fake_weather do
         get root_url
       end
     end
@@ -151,7 +151,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "an unreachable service with no fallback asks to try again" do
-    WeatherService.stub :fetch_by_city, ->(*, **) { raise WeatherApiError, "Failed to open TCP connection" } do
+    WeatherService.stub :fetch_default_city, ->(*, **) { raise WeatherApiError, "Failed to open TCP connection" } do
       get root_url
       assert_select ".atmos-alert", text: "We couldn't reach the weather service. Please try again in a minute."
 
@@ -161,11 +161,126 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
     assert_no_match(/TCP/, response.body)
   end
 
+  test "an error response from the service isn't reported as unreachable" do
+    WeatherService.stub :fetch_by_coords, ->(*, **) { raise WeatherApiError.new("responded with 400", status: 400) } do
+      WeatherService.stub :fetch_default_city, fake_weather do
+        get root_url(lat: 999, lon: 0, name: "X")
+      end
+    end
+    assert_select ".atmos-alert", text: "The weather service couldn't answer that request. Showing Cape Town instead."
+  end
+
+  test "no alert when the retry loads the very city that was asked for" do
+    attempts = 0
+    WeatherService.stub :fetch_default_city, ->(*, **) { (attempts += 1) == 1 ? raise(WeatherApiError, "timeout") : fake_weather } do
+      get root_url
+    end
+    assert_select ".hero-loc", text: "Cape Town, ZA"
+    assert_select ".atmos-alert", 0
+  end
+
+  test "a rate-limited default city isn't requested a second time" do
+    attempts = 0
+    WeatherService.stub :fetch_default_city, ->(*, **) { attempts += 1; raise WeatherApiError.new("429", status: 429) } do
+      get root_url
+    end
+    assert_equal 1, attempts
+    assert_select ".atmos-alert", text: "The weather service is busy right now. Please try again in a minute."
+  end
+
+  test "saved locations stay available, and the save button correct, when a city fails" do
+    cookies[:atmos_locations] = [{ name: "Cape Town", country: "ZA", lat: -33.9, lon: 18.4 },
+                                 { name: "Lima", country: "PE", lat: -12.0, lon: -77.0 }].to_json
+    WeatherService.stub :fetch_by_coords, ->(*, **) { raise WeatherApiError, "down" } do
+      WeatherService.stub :fetch_default_city, fake_weather do
+        get root_url(lat: 59.9, lon: 10.7, name: "Oslo", country: "NO")
+      end
+    end
+    assert_select "button.city-pill", 2
+    assert_match(/★ Saved/, response.body)
+  end
+
+  test "the chosen units stick even if the weather fails to load" do
+    WeatherService.stub :fetch_by_coords, ->(*, **) { raise WeatherApiError, "down" } do
+      WeatherService.stub :fetch_default_city, fake_weather do
+        get root_url(lat: 59.9, lon: 10.7, name: "Oslo", units: "imperial")
+      end
+    end
+
+    requested_units = nil
+    WeatherService.stub :fetch_by_coords, ->(*, units:, **) { requested_units = units; fake_weather } do
+      get root_url(lat: -12.0, lon: -77.0, name: "Lima")
+    end
+    assert_equal "imperial", requested_units
+  end
+
+  test "a failed name lookup is tried again on the next visit" do
+    names = []
+    unnamed = fake_weather.tap { |w| w.name = GeocodingService::UNKNOWN_PLACE }
+    WeatherService.stub :fetch_by_coords, ->(*, name:, **) { names << name; unnamed } do
+      get root_url(lat: -33.9, lon: 18.4)
+      assert_select ".hero-loc", text: /Current Location/
+      get root_url
+    end
+    assert_equal [nil, nil], names, "a blank name is what triggers the lookup"
+  end
+
+  # ---------- saved locations with the same name ----------
+
+  test "same-named cities in different places are saved and removed separately" do
+    illinois = { name: "Springfield", country: "US", lat: 39.8, lon: -89.6 }
+    massachusetts = { name: "Springfield", country: "US", lat: 42.1, lon: -72.5 }
+    viewing_massachusetts = fake_weather.tap { |w| w.name = "Springfield"; w.country = "US"; w.latitude = 42.1; w.longitude = -72.5 }
+
+    WeatherService.stub :fetch_by_coords, viewing_massachusetts do
+      post weather_locations_url, params: illinois
+      get root_url(massachusetts)
+      assert_match(/☆ Save/, response.body)
+
+      post weather_locations_url, params: massachusetts
+      get root_url(massachusetts)
+      assert_select "button.city-pill", 2
+      assert_select "button.city-pill[aria-current=true]", 1
+      assert_select "button.city-pill[aria-current=true][data-lat='42.1']", 1
+
+      # Press the page's own "★ Saved" button.
+      fields = css_select(".save-toggle-form input[type=hidden]").to_h { |i| [i["name"], i["value"]] }
+      delete weather_locations_url, params: fields.except("_method", "authenticity_token")
+      get root_url(massachusetts)
+      assert_select "button.city-pill", 1
+      assert_select "button.city-pill[data-lat='39.8']", 1
+    end
+  end
+
+  # ---------- Averages page ----------
+
+  test "the averages page skips the costly annual fetch when it can't draw the chart" do
+    WeatherService.stub :fetch_default_city, fake_weather do
+      ClimateAverageService.stub :fetch, nil do
+        ClimateAverageService.stub :fetch_annual, ->(*, **) { flunk "annual data would never be shown" } do
+          get weather_metric_url("averages")
+        end
+      end
+    end
+    assert_select ".detail-hero-sub", text: /isn't available/
+  end
+
+  test "the averages page doesn't promise a fallback city it has no averages for" do
+    WeatherService.stub :fetch_by_coords, ->(*, **) { raise WeatherApiError.new("429", status: 429) } do
+      WeatherService.stub :fetch_default_city, fake_weather do
+        get weather_metric_url("averages", lat: 59.9, lon: 10.7, name: "Oslo")
+      end
+    end
+    assert_response :success
+    assert_select ".atmos-alert", text: "The weather service is busy right now. Please try again in a minute."
+    assert_no_match(/Cape Town|Historical data/, response.body)
+  end
+
   # ---------- lazy sections ----------
 
   test "index renders without waiting on climate averages or saved-location weather" do
     coords_fetches = 0
-    WeatherService.stub :fetch_by_city, fake_weather do
+    WeatherService.stub :fetch_default_city, fake_weather do
       WeatherService.stub :fetch_by_coords, ->(*, **) { coords_fetches += 1; fake_weather } do
         ClimateAverageService.stub :fetch, ->(*, **) { flunk "index must not compute climate averages" } do
           cookies[:atmos_locations] = saved_cookie("Lima" => "PE", "Oslo" => "NO")
@@ -187,6 +302,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "averages section compares today's high with the climate average" do
+    travel_to Time.utc(2026, 7, 4, 12)
     ClimateAverageService.stub :fetch, ->(lat, lon, date, units:) {
       assert_equal [-33.9, 18.4, Date.new(2026, 7, 4), "metric"], [lat, lon, date, units]
       fake_climate_average
@@ -201,13 +317,20 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  # Each lookup costs 10+ API calls, so only ones the dashboard could have
+  # asked for go through: real coordinates, and today's date there.
   test "averages section falls back to the placeholder card on bad params" do
-    ClimateAverageService.stub :fetch, ->(*, **) { flunk "should not fetch with bad params" } do
-      get weather_averages_section_url(lat: "x", lon: 18.4, date: "not-a-date", high: 24.5)
-    end
+    travel_to Time.utc(2026, 7, 4, 12)
+    good = { lat: -33.9, lon: 18.4, date: "2026-07-04", high: 24.5 }
+    [{ lat: "x" }, { lat: 90.1 }, { lon: -180.1 }, { lat: "NaN" }, { high: "" }, { date: "not-a-date" },
+     { date: "2020-06-15" }, { date: "2026-07-07" }, { date: "9999-12-31" }].each do |bad|
+      ClimateAverageService.stub :fetch, ->(*, **) { flunk "should not fetch with #{bad}" } do
+        get weather_averages_section_url(good.merge(bad))
+      end
 
-    assert_response :success
-    assert_select "turbo-frame#averages_card a.card", text: /10-yr/
+      assert_response :success
+      assert_select "turbo-frame#averages_card a.card", text: /10-yr/
+    end
   end
 
   test "locations section fills in readings, marks the current city, keeps failed cities" do
@@ -218,7 +341,7 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
       lima
     } do
       cookies[:atmos_locations] = saved_cookie("Lima" => "PE", "Oslo" => "NO")
-      get weather_locations_section_url(name: "Lima", country: "PE", units: "metric")
+      get weather_locations_section_url(name: "Lima", country: "PE", lat: 1.0, lon: 2.0, units: "metric")
     end
 
     assert_response :success

@@ -48,6 +48,20 @@ class WeatherServiceTest < ActiveSupport::TestCase
     end
   end
 
+  # The default city is the fallback for every error, so it must not depend on
+  # any other API being up.
+  test "the default city needs no geocoding request" do
+    hosts = []
+    HttpJson.stub :get, ->(url, params = {}) { hosts << URI(url).host; url == WeatherService::FORECAST_URL ? forecast_json : air_json } do
+      result = WeatherService.fetch_default_city(units: "metric")
+
+      assert_equal ["Cape Town", "ZA"], [result.name, result.country]
+      assert_in_delta(-33.93, result.latitude, 0.01)
+      assert_in_delta 18.42, result.longitude, 0.01
+    end
+    assert_equal %w[air-quality-api.open-meteo.com api.open-meteo.com], hosts.sort
+  end
+
   private
 
   def with_memory_cache

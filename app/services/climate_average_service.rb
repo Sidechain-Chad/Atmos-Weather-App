@@ -4,14 +4,14 @@
 # Request cost: Open-Meteo counts a request for up to 2 weeks of data as one
 # API call (longer spans count as several, roughly one per 14 days). So
 # rather than one single-day request per past year *every day*, each past
-# year is fetched as a 14-day block: same 10 requests, same 10 calls, but the
-# cached block then answers the next 13 days too, about 14x fewer calls. Asking
-# for all 10 years in one request would be worse (~260 calls).
+# year is fetched as a 14-day block: same 10 requests, about the same 10 calls,
+# but the cached block then answers the next 13 days too, about 14x fewer calls.
+# Asking for all 10 years in one request would be worse (~260 calls).
 #
 # Fetches run in small concurrent batches rather than all 10 at once, because
 # firing 10 simultaneous requests reliably trips Open-Meteo's 429, silently
-# losing years. A batched pass, plus a single retry for anything that still
-# failed, gets all 10 without hammering the API.
+# losing years. Anything that failed gets a single retry, except that a 429
+# stops the whole lookup: more requests would only prolong the rate limit.
 module ClimateAverageService
   ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
   YEARS_BACK = 10
@@ -25,17 +25,26 @@ module ClimateAverageService
   # days (+1 for timezones), the annual chart for 30 days (it only covers past
   # years, which don't change). A partial one (some years lost to 429s) is
   # kept only briefly so the next visit can fill it in, and a total failure
-  # (nil) isn't cached at all.
+  # only for a minute, so reloads during an outage don't add to it.
   BLOCK_TTL = (BLOCK_DAYS + 1).days
   ANNUAL_TTL = 30.days
   PARTIAL_TTL = 1.hour
+  FAILURE_TTL = 1.minute
+  # Most API calls (by Open-Meteo's count) uncached lookups may spend per
+  # hour, across all visitors. The free tier allows 10,000 calls a day, and
+  # anyone can request averages for any coordinates, so without a cap one
+  # script could use up the forecasts' quota too. At 300 an hour the averages
+  # never take more than about 7,200 of it. Cached averages cost nothing.
+  HOURLY_BUDGET = 300
+  BLOCK_COST = YEARS_BACK
+  ANNUAL_COST = ANNUAL_YEARS_BACK * 26 # 52 weeks, one call per 2
 
   Result = Struct.new(:avg_high, :avg_low, :years, keyword_init: true)
 
   def self.fetch(lat, lon, date, units: "metric")
     block = block_start(date)
     cache_key = "climate_block/#{lat.round(2)}/#{lon.round(2)}/#{block.iso8601}/#{units}"
-    by_year = cached(cache_key, BLOCK_TTL) { fetch_block(lat, lon, block, units) }
+    by_year = cached(cache_key, BLOCK_TTL, cost: BLOCK_COST) { fetch_block(lat, lon, block, units) }
     return nil unless by_year
 
     pairs = by_year.values.filter_map { |days| days[date.strftime("%m-%d")] }
@@ -55,12 +64,16 @@ module ClimateAverageService
   def self.fetch_block(lat, lon, block, units)
     years = ((block.year - YEARS_BACK)...block.year).to_a
     block_end = [block + (BLOCK_DAYS - 1), block.end_of_year].min
-    fetch_year_range = ->(year) { fetch_range(lat, lon, *range_in(year, block, block_end), units) }
 
-    results = fetch_in_batches(years, &fetch_year_range)
-    years.each_index.select { |i| results[i].nil? }.each { |i| results[i] = fetch_year_range.call(years[i]) }
-
-    by_year = years.zip(results).select { |_, days| days }.to_h
+    by_year = {}
+    # Fetches a batch of years; false if it was rate-limited (which ends all?).
+    fetch_batch = lambda do |batch|
+      results = ConcurrentFetch.map(batch) { |year| fetch_range(lat, lon, *range_in(year, block, block_end), units) }
+      batch.zip(results) { |year, days| by_year[year] = days if days.is_a?(Hash) }
+      results.exclude?(:rate_limited)
+    end
+    years.each_slice(BATCH_SIZE).all?(&fetch_batch) &&
+      (years - by_year.keys).each_slice(1).all?(&fetch_batch)
     return [nil, false] if by_year.empty?
 
     [by_year, by_year.size == years.size]
@@ -68,30 +81,42 @@ module ClimateAverageService
 
   # The block's calendar days in an earlier year. Mapped by month/day at both
   # ends (not by length), so a block spanning Feb 29 still reaches its last
-  # day in leap and non-leap years alike.
+  # day in leap and non-leap years alike. (For a leap year that can make the
+  # range 15 days, billed as slightly over one call.) No block starts or ends
+  # on Feb 29 itself, so both dates always exist.
   def self.range_in(year, block, block_end)
-    first = same_day_in(year, block) || Date.new(year, 3, 1)       # block starts Feb 29
-    last = same_day_in(year, block_end) || Date.new(year, 2, 28)   # block ends Feb 29
-    [first, last]
+    [block, block_end].map { |date| Date.new(year, date.month, date.day) }
   end
 
-  # Yields for [value, complete?] on a cache miss, and stores the value for
-  # `ttl` if complete, PARTIAL_TTL if not (nil is never stored).
-  def self.cached(cache_key, ttl)
+  # Yields for [value, complete?] on a cache miss if the hourly budget covers
+  # `cost`, and stores the value for `ttl` if complete, PARTIAL_TTL if not,
+  # FAILURE_TTL if nil.
+  def self.cached(cache_key, ttl, cost:)
     hit = Rails.cache.read(cache_key)
-    return hit unless hit.nil?
+    return (hit unless hit == :failed) if hit
+    return nil unless spend(cost)
 
     value, complete = yield
-    Rails.cache.write(cache_key, value, expires_in: complete ? ttl : PARTIAL_TTL) unless value.nil?
+    expires_in = complete ? ttl : PARTIAL_TTL
+    expires_in = FAILURE_TTL if value.nil?
+    Rails.cache.write(cache_key, value.nil? ? :failed : value, expires_in: expires_in)
     value
   end
 
-  def self.fetch_in_batches(items, &block)
-    items.each_slice(BATCH_SIZE).flat_map { |batch| ConcurrentFetch.map(batch, &block) }
+  # Takes `cost` from this hour's budget, or returns false if too little is
+  # left. (increment returns nil without a working cache, which counts as 0.)
+  def self.spend(cost)
+    key = "climate_budget/#{Time.now.utc.strftime("%Y-%m-%dT%H")}"
+    return true if Rails.cache.increment(key, cost, expires_in: 1.hour).to_i <= HOURLY_BUDGET
+
+    Rails.cache.decrement(key, cost, expires_in: 1.hour)
+    Rails.logger.warn("[climate] hourly API budget reached, skipping an uncached lookup")
+    false
   end
 
   # { "MM-DD" => [high, low] } for each day in the range that has both
-  # readings, or nil if the request failed or returned nothing usable.
+  # readings, nil if the request failed or returned nothing usable, or
+  # :rate_limited.
   def self.fetch_range(lat, lon, first, last, units)
     json = HttpJson.get(ARCHIVE_URL,
       latitude: lat, longitude: lon, start_date: first.iso8601, end_date: last.iso8601,
@@ -102,14 +127,8 @@ module ClimateAverageService
     lows = json.dig("daily", "temperature_2m_min") || []
 
     times.each_with_index.filter_map { |t, i| [t[5, 5], [highs[i], lows[i]]] if highs[i] && lows[i] }.to_h.presence
-  rescue WeatherApiError
-    nil
-  end
-
-  def self.same_day_in(year, date)
-    Date.new(year, date.month, date.day)
-  rescue ArgumentError
-    nil # Feb 29 falling on a non-leap year
+  rescue WeatherApiError => e
+    :rate_limited if e.rate_limited?
   end
 
   def self.average(values)
@@ -123,13 +142,19 @@ module ClimateAverageService
   def self.fetch_annual(lat, lon, units: "metric")
     # The year is in the key because the set of years averaged shifts on Jan 1.
     cache_key = "climate_average_annual/#{lat.round(2)}/#{lon.round(2)}/#{Date.current.year}/#{units}"
-    cached(cache_key, ANNUAL_TTL) { compute_annual(lat, lon, units) }
+    cached(cache_key, ANNUAL_TTL, cost: ANNUAL_COST) { compute_annual(lat, lon, units) }
   end
 
   # Returns [monthly, complete?].
   def self.compute_annual(lat, lon, units)
     years = ((Date.current.year - ANNUAL_YEARS_BACK)...Date.current.year).to_a
-    by_year = years.filter_map { |y| fetch_year(lat, lon, y, units) }
+    by_year = []
+    years.each do |year|
+      data = fetch_year(lat, lon, year, units)
+      break if data == :rate_limited
+
+      by_year << data if data
+    end
     return [nil, false] if by_year.empty?
 
     monthly = (1..12).filter_map do |month|
@@ -159,10 +184,10 @@ module ClimateAverageService
       by_month[Date.parse(t).month] << [highs[i], lows[i]]
     end
     by_month
-  rescue WeatherApiError
-    nil
+  rescue WeatherApiError => e
+    :rate_limited if e.rate_limited?
   end
 
-  private_class_method :block_start, :fetch_block, :range_in, :cached, :fetch_in_batches, :fetch_range,
-                       :same_day_in, :average, :compute_annual, :fetch_year
+  private_class_method :block_start, :fetch_block, :range_in, :cached, :spend, :fetch_range,
+                       :average, :compute_annual, :fetch_year
 end

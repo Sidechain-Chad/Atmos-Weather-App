@@ -8,7 +8,7 @@ class HttpJsonTest < ActiveSupport::TestCase
   [
     Errno::ECONNREFUSED, Errno::ECONNRESET, Errno::EHOSTUNREACH, Errno::ENETUNREACH,
     OpenSSL::SSL::SSLError, EOFError, IOError, Net::OpenTimeout, Net::ReadTimeout,
-    SocketError, Net::HTTPBadResponse
+    SocketError, Net::HTTPBadResponse, Zlib::DataError
   ].each do |error_class|
     test "wraps #{error_class} as WeatherApiError" do
       Net::HTTP.stub :start, ->(*, **) { raise error_class } do
@@ -26,13 +26,16 @@ class HttpJsonTest < ActiveSupport::TestCase
     end
   end
 
-  test "wraps invalid JSON as WeatherApiError" do
-    response = Net::HTTPOK.new("1.1", "200", "OK")
-    response.instance_variable_set(:@read, true)
-    response.instance_variable_set(:@body, "<html>not json</html>")
+  # Callers dig into the result, so anything but a JSON object is a failure too.
+  { "invalid JSON" => "<html>not json</html>", "a null body" => "null", "a JSON array" => "[1]" }.each do |label, body|
+    test "wraps #{label} as WeatherApiError" do
+      response = Net::HTTPOK.new("1.1", "200", "OK")
+      response.instance_variable_set(:@read, true)
+      response.instance_variable_set(:@body, body)
 
-    Net::HTTP.stub :start, ->(*, **) { response } do
-      assert_raises(WeatherApiError) { HttpJson.get("https://api.example.test/v1") }
+      Net::HTTP.stub :start, ->(*, **) { response } do
+        assert_raises(WeatherApiError) { HttpJson.get("https://api.example.test/v1") }
+      end
     end
   end
 end

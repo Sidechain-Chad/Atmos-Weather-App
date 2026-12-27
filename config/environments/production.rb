@@ -41,7 +41,8 @@ Rails.application.configure do
   # config.assume_ssl = true
 
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
-  config.force_ssl = true
+  # FORCE_SSL=false turns this off for running the production image locally over plain HTTP.
+  config.force_ssl = ENV["FORCE_SSL"] != "false"
 
   # Log to STDOUT by default
   config.logger = ActiveSupport::Logger.new(STDOUT)
@@ -65,7 +66,11 @@ Rails.application.configure do
   # store wouldn't: Render's disk is wiped on each of those. If Redis can't be
   # reached, the store logs it and behaves like a cache miss instead of
   # raising, so the app keeps working, just uncached. The short timeouts stop
-  # a slow Redis from holding up page loads. `pool: false` uses one shared
+  # a slow Redis from holding up page loads, and after 3 errors the circuit
+  # breaker skips Redis altogether for 30 seconds, so a hung one delays the
+  # app by about 1.5s in total rather than on every cache call. It takes 3
+  # because every skipped lookup is an extra Open-Meteo request, which one
+  # dropped connection shouldn't cause. `pool: false` uses one shared
   # (thread-safe) Redis client instead of a connection pool: Rails 7.1's pool
   # setup is incompatible with connection_pool 3.x, and this app's light cache
   # traffic doesn't need one.
@@ -75,7 +80,8 @@ Rails.application.configure do
   config.cache_store =
     if ENV["REDIS_URL"].present?
       [:redis_cache_store, { url: ENV["REDIS_URL"], namespace: "atmos",
-                             connect_timeout: 2, read_timeout: 1, write_timeout: 1, reconnect_attempts: 1,
+                             connect_timeout: 0.5, read_timeout: 0.5, write_timeout: 0.5, reconnect_attempts: 1,
+                             circuit_breaker: { error_threshold: 3, error_timeout: 30 },
                              pool: false }]
     else
       :memory_store

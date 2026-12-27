@@ -100,6 +100,8 @@ export default class extends Controller {
       this._onDashboardFrameFailure = e => this.handleDashboardFrameFailure(e)
       this.dashboardTarget.addEventListener("turbo:frame-missing", this._onDashboardFrameFailure)
       this.dashboardTarget.addEventListener("turbo:fetch-request-error", this._onDashboardFrameFailure)
+      this._onSubmitEnd = e => this.handleSubmitEnd(e)
+      this.dashboardTarget.addEventListener("turbo:submit-end", this._onSubmitEnd)
     }
   }
 
@@ -117,6 +119,7 @@ export default class extends Controller {
     if (this.hasDashboardTarget && this._onDashboardFrameFailure) {
       this.dashboardTarget.removeEventListener("turbo:frame-missing", this._onDashboardFrameFailure)
       this.dashboardTarget.removeEventListener("turbo:fetch-request-error", this._onDashboardFrameFailure)
+      this.dashboardTarget.removeEventListener("turbo:submit-end", this._onSubmitEnd)
     }
     clearTimeout(this._retryTimeout)
   }
@@ -235,10 +238,13 @@ export default class extends Controller {
   // These events bubble, so a failure in one of the lazy sections nested
   // inside the dashboard (averages card, My Locations) lands here too. Those
   // just keep their placeholder content: no banner and no dashboard retry,
-  // since the dashboard itself loaded fine.
+  // since the dashboard itself loaded fine. Likewise for a failed Save/Saved
+  // form, whose error page is also aimed at this frame: reloading wouldn't
+  // redo the save, so handleSubmitEnd() reports that instead.
   handleDashboardFrameFailure(event) {
     event.preventDefault()
     if (event.target !== this.dashboardTarget) return
+    if (event.detail.response && !this.isDashboardUrl(event.detail.response.url)) return
     this.hideSpinner()
 
     const autoRetrying = !this._retryScheduled
@@ -248,6 +254,25 @@ export default class extends Controller {
       this._retryScheduled = true
       this._retryTimeout = setTimeout(() => this.retryDashboard(), DASHBOARD_RETRY_DELAY_MS)
     }
+  }
+
+  isDashboardUrl(url) {
+    const root = new URL(this.rootUrlValue, window.location.origin)
+    return new URL(url).pathname === root.pathname
+  }
+
+  // The Save/Saved button is the only form in the dashboard. If the request
+  // was redirected the change itself went through, and only the dashboard
+  // reload after it failed, which handleDashboardFrameFailure() retries.
+  handleSubmitEnd(event) {
+    const { success, fetchResponse } = event.detail
+    if (success || fetchResponse?.redirected || this._saveBannerEl?.isConnected) return
+
+    this._saveBannerEl = document.createElement("div")
+    this._saveBannerEl.className = "atmos-alert"
+    this._saveBannerEl.setAttribute("role", "alert")
+    this._saveBannerEl.textContent = "Couldn't update your saved locations. Please try again."
+    this.dashboardTarget.prepend(this._saveBannerEl)
   }
 
   // Reuses the server-rendered .atmos-alert error styling. The element is
@@ -273,10 +298,12 @@ export default class extends Controller {
       : "Server's waking up (free hosting). This can take ~30s. Tap to retry."
   }
 
+  // Without an earlier navigate() (e.g. only a save so far), the root URL
+  // reloads the city remembered in the cookies.
   retryDashboard() {
     clearTimeout(this._retryTimeout)
-    if (!this.hasDashboardTarget || !this._lastDashboardSrc) return
-    this.dashboardTarget.src = this._lastDashboardSrc
+    if (!this.hasDashboardTarget) return
+    this.dashboardTarget.src = this._lastDashboardSrc || this.rootUrlValue
   }
 
   // Runs after every dashboard load, meaning initial page render, every

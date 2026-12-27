@@ -20,6 +20,10 @@ class WeatherService
   POLLEN_FIELDS = %w[alder_pollen birch_pollen grass_pollen mugwort_pollen olive_pollen ragweed_pollen].freeze
   POLLUTANT_FIELDS = %w[pm2_5 pm10 ozone nitrogen_dioxide sulphur_dioxide carbon_monoxide].freeze
 
+  # Shown to first-time visitors and whenever another city can't be loaded.
+  # The coordinates are fixed so this never depends on a geocoding request.
+  DEFAULT_CITY = { name: "Cape Town", country: "ZA", lat: -33.92584, lon: 18.42322 }.freeze
+
   Result = Struct.new(
     :name, :country, :latitude, :longitude, :units,
     :condition, :current, :hourly, :daily, :aqi, :pollutants, :pollen, :moon,
@@ -27,11 +31,9 @@ class WeatherService
   )
 
   class << self
-    def fetch_by_city(city, units: "metric")
-      place = GeocodingService.search(city).first
-      raise WeatherApiError, %(Couldn't find "#{city}") unless place
-
-      fetch_by_coords(place.latitude, place.longitude, name: place.name, country: place.country_code, units: units)
+    def fetch_default_city(units: "metric")
+      fetch_by_coords(DEFAULT_CITY[:lat], DEFAULT_CITY[:lon],
+                      name: DEFAULT_CITY[:name], country: DEFAULT_CITY[:country], units: units)
     end
 
     def fetch_by_coords(lat, lon, name: nil, country: nil, units: "metric")
