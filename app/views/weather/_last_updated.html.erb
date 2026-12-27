@@ -1,0 +1,4 @@
+<%# Only for a last good forecast shown in place of live weather (see WeatherService). %>
+<% if weather.last_updated %>
+  <div class="last-updated">Last updated <%= time_ago_in_words(weather.last_updated) %> ago. Live weather isn't available right now.</div>
+<% end %>

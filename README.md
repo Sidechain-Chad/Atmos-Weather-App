@@ -40,6 +40,8 @@ Caching
 
 Weather responses and climate averages are cached to stay inside Open-Meteo's free-tier rate limits (10,000 calls a day). Uncached averages lookups also share an hourly budget, so they can't use up the quota the forecasts need.
 
+If Open-Meteo can't be reached or is rate-limiting the app, a city that has loaded in the past 3 days shows its last good forecast, moved on to the current hour and marked with when it was last updated.
+
 In production the cache is in memory by default, so it starts empty after every restart or deploy. To keep it across restarts, set `REDIS_URL` (for example, a Render Key Value instance's internal URL) and the app uses Redis instead. If Redis is unreachable, the app keeps working uncached.
 
 In development caching is off, so every page view calls the APIs. Run `bin/rails dev:cache` once to turn on an in-memory cache. `REDIS_URL` has no effect there.
