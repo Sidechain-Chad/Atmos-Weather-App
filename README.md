@@ -27,8 +27,19 @@ How to run it
 3. Run `bundle install`.
 4. Run `bin/rails server` and visit `http://localhost:3000`.
 
-Alternatively, build and run it with Docker: `docker build -t atmos-weather . && docker run -p 3000:3000 atmos-weather`.
+Alternatively, build and run it with Docker:
+
+```
+docker build -t atmos-weather .
+docker run -p 3000:3000 -e SECRET_KEY_BASE=$(openssl rand -hex 64) -e FORCE_SSL=false atmos-weather
+```
+
+The image runs in production mode, which needs a secret key and normally redirects to HTTPS. `FORCE_SSL=false` turns that redirect off so `http://localhost:3000` works. Leave it out on a real deployment.
 
 Caching
 
-Weather responses and climate averages are cached to stay inside Open-Meteo's free-tier rate limits. By default the cache is in memory, so it starts empty after every restart or deploy. To keep it across restarts, set `REDIS_URL` (for example, a Render Key Value instance's internal URL) and the app uses Redis instead. If Redis is unreachable, the app keeps working uncached.
+Weather responses and climate averages are cached to stay inside Open-Meteo's free-tier rate limits (10,000 calls a day). Uncached averages lookups also share an hourly budget, so they can't use up the quota the forecasts need.
+
+In production the cache is in memory by default, so it starts empty after every restart or deploy. To keep it across restarts, set `REDIS_URL` (for example, a Render Key Value instance's internal URL) and the app uses Redis instead. If Redis is unreachable, the app keeps working uncached.
+
+In development caching is off, so every page view calls the APIs. Run `bin/rails dev:cache` once to turn on an in-memory cache. `REDIS_URL` has no effect there.

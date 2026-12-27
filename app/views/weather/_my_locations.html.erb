@@ -7,8 +7,9 @@
   <div class="my-locations">
     <div class="my-locations-hd">MY LOCATIONS</div>
     <%= turbo_frame_tag "my_locations", loading: :lazy, class: "lazy-section",
-          src: weather_locations_section_path(name: current&.name, country: current&.country, units: units) do %>
-      <%= render "location_pills", pills: pills, current: current %>
+          src: weather_locations_section_path(name: current.name, country: current.country,
+                                              lat: current.latitude, lon: current.longitude, units: units) do %>
+      <%= render "location_pills", pills: pills %>
     <% end %>
   </div>
 <% end %>

@@ -1,8 +1,7 @@
 <div class="cities-row-a" data-controller="drag-scroll">
   <% pills.each do |pill| %>
-    <% active = pill.name == current&.name.to_s && pill.country == current&.country.to_s %>
-    <button type="button" class="city-pill <%= "active" if active %>"
-            aria-current="<%= active %>"
+    <button type="button" class="city-pill <%= "active" if pill.active %>"
+            aria-current="<%= pill.active %>"
             data-action="click->weather#navigateToLocation"
             data-lat="<%= pill.lat %>" data-lon="<%= pill.lon %>"
             data-name="<%= pill.name %>" data-country="<%= pill.country %>">

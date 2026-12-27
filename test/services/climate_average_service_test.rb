@@ -89,14 +89,64 @@ class ClimateAverageServiceTest < ActiveSupport::TestCase
     end
   end
 
-  test "does not cache a nil result" do
+  test "a total failure is remembered for a minute, then tried again" do
+    calls = 0
     with_memory_cache do
-      HttpJson.stub :get, ->(*) { raise WeatherApiError, "429" } do
+      HttpJson.stub :get, ->(*) { calls += 1; raise WeatherApiError, "down" } do
         assert_nil ClimateAverageService.fetch(7.0, 8.0, Date.new(2020, 6, 15))
+        after_first = calls
+        assert_nil ClimateAverageService.fetch(7.0, 8.0, Date.new(2020, 6, 15))
+        assert_equal after_first, calls, "a reload straight after a failure must not send more requests"
       end
 
+      travel 2.minutes
       HttpJson.stub :get, ->(url, params = {}) { archive_json(params) } do
         assert_equal YEARS, ClimateAverageService.fetch(7.0, 8.0, Date.new(2020, 6, 15))&.years
+      end
+    end
+  end
+
+  # More requests during a 429 only prolong it.
+  test "stops asking as soon as Open-Meteo rate-limits it" do
+    calls = 0
+    HttpJson.stub :get, ->(*) { calls += 1; raise WeatherApiError.new("429", status: 429) } do
+      assert_nil ClimateAverageService.fetch(7.0, 8.0, Date.new(2020, 6, 15))
+      assert_equal ClimateAverageService::BATCH_SIZE, calls, "only the batch already in flight should be sent"
+
+      calls = 0
+      assert_nil ClimateAverageService.fetch_annual(7.0, 8.0)
+      assert_equal 1, calls
+    end
+  end
+
+  test "keeps the years it got before being rate-limited" do
+    date = Date.new(2020, 6, 15)
+    HttpJson.stub :get, ->(url, params = {}) {
+      raise WeatherApiError.new("429", status: 429) if Date.parse(params[:start_date]).year >= 2013
+
+      archive_json(params)
+    } do
+      assert_equal 3, ClimateAverageService.fetch(7.0, 8.0, date).years # 2010, 2011, 2012
+    end
+  end
+
+  # The averages URLs are public and take any coordinates, and each new pair
+  # costs 10+ API calls, so uncached lookups share an hourly budget.
+  test "uncached lookups stop at the hourly budget, cached ones still work" do
+    travel_to Time.utc(2026, 7, 4, 12, 0)
+    date = Date.new(2026, 7, 4)
+    calls = 0
+    with_memory_cache do
+      HttpJson.stub :get, ->(url, params = {}) { calls += 1; archive_json(params) } do
+        results = (1..100).map { |i| ClimateAverageService.fetch(i.to_f, 1.0, date) }
+
+        assert_operator calls, :<=, ClimateAverageService::HOURLY_BUDGET
+        assert_equal ClimateAverageService::HOURLY_BUDGET / YEARS, results.compact.size
+        assert_equal YEARS, ClimateAverageService.fetch(1.0, 1.0, date).years, "cached averages cost nothing"
+        assert_nil ClimateAverageService.fetch_annual(1.0, 1.0), "the annual chart draws on the same budget"
+
+        travel 1.hour
+        assert_equal YEARS, ClimateAverageService.fetch(100.0, 1.0, date)&.years, "the next hour has a new budget"
       end
     end
   end
@@ -125,12 +175,13 @@ class ClimateAverageServiceTest < ActiveSupport::TestCase
     end
   end
 
-  test "does not cache a nil annual result, and caches a partial one only briefly" do
+  test "caches a failed annual result for a minute and a partial one for an hour" do
     with_memory_cache do
       HttpJson.stub :get, ->(*) { raise WeatherApiError, "429" } do
         assert_nil ClimateAverageService.fetch_annual(11.0, 12.0)
       end
 
+      travel 2.minutes
       first_year = Date.current.year - ClimateAverageService::ANNUAL_YEARS_BACK
       calls = 0
       HttpJson.stub :get, ->(url, params = {}) {
@@ -144,13 +195,12 @@ class ClimateAverageServiceTest < ActiveSupport::TestCase
       end
       assert_equal ClimateAverageService::ANNUAL_YEARS_BACK, calls
 
-      travel 2.hours do
-        calls = 0
-        HttpJson.stub :get, ->(url, params = {}) { calls += 1; annual_json_for(Date.parse(params[:start_date]).year) } do
-          ClimateAverageService.fetch_annual(11.0, 12.0)
-        end
-        assert_equal ClimateAverageService::ANNUAL_YEARS_BACK, calls, "partial annual result should have expired"
+      travel 2.hours
+      calls = 0
+      HttpJson.stub :get, ->(url, params = {}) { calls += 1; annual_json_for(Date.parse(params[:start_date]).year) } do
+        ClimateAverageService.fetch_annual(11.0, 12.0)
       end
+      assert_equal ClimateAverageService::ANNUAL_YEARS_BACK, calls, "partial annual result should have expired"
     end
   end
 

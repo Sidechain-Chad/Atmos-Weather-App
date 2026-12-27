@@ -11,7 +11,7 @@
 
   <% if location_saved %>
     <%= button_to "★ Saved", weather_locations_path, method: :delete,
-          params: { name: weather.name, country: weather.country },
+          params: { name: weather.name, country: weather.country, lat: weather.latitude, lon: weather.longitude },
           class: "save-toggle saved", form_class: "save-toggle-form" %>
   <% else %>
     <%= button_to "☆ Save", weather_locations_path, method: :post,
