@@ -420,6 +420,13 @@ body {
   white-space: nowrap;
 }
 
+.last-updated {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+  margin: 6px 0;
+  text-align: center;
+}
+
 /* ---- Alert ---- */
 .alert {
   display: inline-flex;

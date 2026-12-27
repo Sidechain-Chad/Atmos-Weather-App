@@ -225,6 +225,30 @@ class WeatherControllerTest < ActionDispatch::IntegrationTest
     assert_equal [nil, nil], names, "a blank name is what triggers the lookup"
   end
 
+  test "says when the weather was last updated if it isn't live, and only then" do
+    travel_to Time.utc(2026, 7, 4, 12)
+    { nil => 0, 26.hours.ago => 1 }.each do |last_updated, notes|
+      weather = fake_weather.tap { |w| w.last_updated = last_updated }
+      WeatherService.stub :fetch_default_city, weather do
+        WeatherService.stub :fetch_by_coords, weather do
+          [root_url, weather_metric_url("uv")].each do |url|
+            get url
+            assert_select ".last-updated", notes
+            assert_select ".last-updated", text: /Last updated 1 day ago/ if last_updated
+            assert_select ".atmos-alert", 0
+          end
+        end
+      end
+    end
+  end
+
+  test "the daily heading counts the days actually shown" do
+    WeatherService.stub :fetch_default_city, fake_weather do
+      get root_url
+    end
+    assert_select ".daily-hd", text: "1-DAY FORECAST"
+  end
+
   # ---------- saved locations with the same name ----------
 
   test "same-named cities in different places are saved and removed separately" do

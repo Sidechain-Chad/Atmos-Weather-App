@@ -57,8 +57,8 @@ Rails.application.configure do
   # want to log everything, set the level to "debug".
   config.log_level = ENV.fetch("RAILS_LOG_LEVEL", "info")
 
-  # Rails.cache backs the 10-minute weather API cache, its 6-hour stale
-  # fallback (see WeatherService) and the climate averages (see
+  # Rails.cache backs the 10-minute weather API cache, its 3-day last
+  # good forecast (see WeatherService) and the climate averages (see
   # ClimateAverageService), which keep the app under Open-Meteo's rate limits.
   #
   # With REDIS_URL set (e.g. a Render Key Value instance), the cache lives in

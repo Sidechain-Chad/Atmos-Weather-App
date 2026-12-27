@@ -14,17 +14,48 @@ class WeatherServiceTest < ActiveSupport::TestCase
     end
   end
 
-  test "falls back to the stale cache copy when the forecast fetch raises" do
+  # ---------- last good forecast ----------
+
+  test "live weather has no last-updated time" do
+    HttpJson.stub :get, http_json_stub(week_forecast, air_json) do
+      assert_nil fetch_test_city.last_updated
+    end
+  end
+
+  test "just after an outage starts, the last reading is shown as it was" do
+    after_outage_of 30.minutes do |result|
+      assert_equal 99, result.current["temperature_2m"], "a half-hour-old reading beats a forecast"
+      assert_equal "2026-07-04T12:00", result.current["time"]
+      assert_equal Time.utc(2026, 7, 4, 10, 0), result.last_updated
+    end
+  end
+
+  # The stub's hourly temperature is the hour's position in the week, so 12:00
+  # on the first day is 12 and 03:00 two days later is 51.
+  test "days into an outage, the last forecast is moved on to the current hour and day" do
+    after_outage_of 39.hours do |result|
+      assert_equal "2026-07-06T03:00", result.current["time"]
+      assert_equal 51, result.current["temperature_2m"]
+      assert_equal "Rain", result.condition.label, "the condition should be the forecast one for now"
+      assert_equal "2026-07-06", result.daily["time"].first
+      assert_equal 22, result.daily["temperature_2m_max"].first
+      assert_equal 5, result.daily["time"].size
+      assert_equal Time.utc(2026, 7, 4, 10, 0), result.last_updated
+    end
+  end
+
+  test "a forecast more than three days old is not shown" do
+    assert_raises(WeatherApiError) { after_outage_of(73.hours) { flunk "too old to show" } }
+  end
+
+  test "viewing a cached forecast doesn't extend how long it is kept" do
+    travel_to Time.utc(2026, 7, 4, 10, 0)
     with_memory_cache do
-      lat, lon, units = 1.0, 2.0, "metric"
-      cache_key = "weather_forecast/#{lat.round(2)}/#{lon.round(2)}/#{units}/stale"
-      Rails.cache.write(cache_key, forecast_json, expires_in: 6.hours)
-
-      HttpJson.stub :get, ->(*) { raise WeatherApiError, "rate limited" } do
-        result = WeatherService.fetch_by_coords(lat, lon, name: "Test City", country: "TC", units: units)
-
-        assert_equal forecast_json["current"]["temperature_2m"], result.current["temperature_2m"]
-      end
+      HttpJson.stub(:get, http_json_stub(week_forecast, air_json)) { fetch_test_city }
+      travel 9.minutes
+      HttpJson.stub(:get, http_json_stub(week_forecast, air_json)) { fetch_test_city }
+      travel 3.days - 5.minutes
+      HttpJson.stub(:get, ->(*) { raise WeatherApiError, "down" }) { assert_raises(WeatherApiError) { fetch_test_city } }
     end
   end
 
@@ -63,6 +94,35 @@ class WeatherServiceTest < ActiveSupport::TestCase
   end
 
   private
+
+  def fetch_test_city
+    WeatherService.fetch_by_coords(1.0, 2.0, name: "Test City", country: "TC", units: "metric")
+  end
+
+  # Loads the forecast at 12:00 local time (10:00 UTC), then yields what the
+  # service returns when Open-Meteo has been failing for `duration`.
+  def after_outage_of(duration)
+    travel_to Time.utc(2026, 7, 4, 10, 0)
+    with_memory_cache do
+      HttpJson.stub(:get, http_json_stub(week_forecast, air_json)) { fetch_test_city }
+      travel duration
+      HttpJson.stub(:get, ->(*) { raise WeatherApiError.new("429", status: 429) }) { yield fetch_test_city }
+    end
+  end
+
+  # A full 7-day response for a UTC+2 city: clear now, rain from the third day.
+  def week_forecast
+    hours = (0...168).map { |h| (Time.utc(2026, 7, 4) + h.hours).strftime("%Y-%m-%dT%H:%M") }
+    days = (4..10).map { |d| format("2026-07-%02d", d) }
+    codes = Array.new(168) { |h| h < 48 ? 0 : 63 }
+    {
+      "utc_offset_seconds" => 7200,
+      "current" => { "time" => "2026-07-04T12:00" }.merge(WeatherService::CURRENT_FIELDS.index_with { 1 })
+                                                   .merge("weather_code" => 0, "temperature_2m" => 99),
+      "hourly" => { "time" => hours }.merge(WeatherService::HOURLY_FIELDS.index_with { (0...168).to_a }).merge("weather_code" => codes),
+      "daily" => { "time" => days }.merge(WeatherService::DAILY_FIELDS.index_with { (20..26).to_a })
+    }
+  end
 
   def with_memory_cache
     original = Rails.cache

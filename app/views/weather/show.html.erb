@@ -27,6 +27,7 @@
     <% end %>
 
     <% if @weather %>
+      <%= render "last_updated", weather: @weather %>
       <%= render "weather/details/#{@metric.tr("-", "_")}", weather: @weather, units: @units, climate_average: @climate_average, annual_climate: @annual_climate %>
     <% end %>
   </div>
